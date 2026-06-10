@@ -9,26 +9,17 @@ class ChatWebSocket {
   private handlers: Map<string, Set<MessageHandler>> = new Map()
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private url: string
-  private currentToken: string | null = null
 
   constructor(url: string = WS_URL) {
     this.url = url
   }
 
   connect(token: string) {
-    // 如果 token 没变且连接已打开，不重新连接
-    if (this.ws?.readyState === WebSocket.OPEN && this.currentToken === token) return
-
-    // 如果 token 变了，先断开旧连接
-    if (this.ws) {
-      this.disconnect()
-    }
-
-    this.currentToken = token
+    if (this.ws?.readyState === WebSocket.OPEN) return
     this.ws = new WebSocket(`${this.url}?token=${token}`)
 
     this.ws.onopen = () => {
-      console.log('WebSocket connected with token:', token.substring(0, 20) + '...')
+      console.log('WebSocket connected')
     }
 
     this.ws.onmessage = (event) => {
@@ -45,9 +36,7 @@ class ChatWebSocket {
 
     this.ws.onclose = () => {
       console.log('WebSocket disconnected')
-      if (this.currentToken) {
-        this.reconnectTimer = setTimeout(() => this.connect(this.currentToken!), 3000)
-      }
+      this.reconnectTimer = setTimeout(() => this.connect(token), 3000)
     }
 
     this.ws.onerror = (err) => {
@@ -75,13 +64,9 @@ class ChatWebSocket {
   disconnect() {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = null
     }
-    if (this.ws) {
-      this.ws.close()
-      this.ws = null
-    }
-    this.currentToken = null
+    this.ws?.close()
+    this.ws = null
   }
 }
 

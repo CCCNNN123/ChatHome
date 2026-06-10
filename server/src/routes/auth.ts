@@ -1,45 +1,10 @@
 import express from 'express'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
-import multer from 'multer'
-import path from 'path'
 import { pool } from '../db/connection'
 import { authenticateToken, AuthenticatedRequest } from '../middleware/auth'
-import fs from 'fs'
 
 const router = express.Router()
-
-// Ensure uploads directory exists
-const uploadsDir = path.join(__dirname, '../../uploads')
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true })
-}
-
-// Configure multer for avatar uploads
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, uploadsDir)
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9)
-    const ext = path.extname(file.originalname)
-    cb(null, `avatar-${uniqueSuffix}${ext}`)
-  },
-})
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 2 * 1024 * 1024 }, // 2MB limit
-  fileFilter: (req, file, cb) => {
-    const allowedTypes = /jpeg|jpg|png|gif|webp/
-    const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase())
-    const mimetype = allowedTypes.test(file.mimetype)
-    if (extname && mimetype) {
-      return cb(null, true)
-    }
-    cb(new Error('Only image files are allowed'))
-  },
-})
 
 router.post('/register', async (req, res) => {
   try {
@@ -148,55 +113,6 @@ router.get('/me', authenticateToken, async (req: AuthenticatedRequest, res) => {
       return res.status(404).json({ detail: 'User not found' })
     }
 
-    res.json({ user })
-  } catch (error) {
-    res.status(500).json({ detail: 'Internal server error' })
-  }
-})
-
-// Upload avatar
-router.post('/avatar', authenticateToken, upload.single('avatar'), async (req: AuthenticatedRequest, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({ detail: 'No file uploaded' })
-    }
-
-    const avatarUrl = `/uploads/${req.file.filename}`
-
-    // Update user's avatar in database
-    await pool.execute(
-      'UPDATE users SET avatar = ? WHERE id = ?',
-      [avatarUrl, req.user!.id]
-    )
-
-    res.json({ avatar: avatarUrl })
-  } catch (error) {
-    console.error('Avatar upload error:', error)
-    res.status(500).json({ detail: 'Failed to upload avatar' })
-  }
-})
-
-// Update user profile
-router.put('/profile', authenticateToken, async (req: AuthenticatedRequest, res) => {
-  try {
-    const { nickname } = req.body
-
-    if (nickname !== undefined) {
-      if (nickname.length < 1 || nickname.length > 50) {
-        return res.status(400).json({ detail: 'Nickname must be 1-50 characters' })
-      }
-      await pool.execute(
-        'UPDATE users SET nickname = ? WHERE id = ?',
-        [nickname, req.user!.id]
-      )
-    }
-
-    const [rows] = await pool.execute(
-      'SELECT id, username, nickname, avatar, created_at, updated_at FROM users WHERE id = ?',
-      [req.user!.id]
-    )
-
-    const user = (rows as any)[0]
     res.json({ user })
   } catch (error) {
     res.status(500).json({ detail: 'Internal server error' })

@@ -77,39 +77,6 @@ export const api = {
   getMessages: (roomId: number) =>
     request<{ messages: Message[] }>(`/rooms/${roomId}/messages`),
 
-  // 搜索公共房间
-  searchRooms: (q: string) =>
-    request<{ rooms: Room[] }>(`/rooms/search?q=${encodeURIComponent(q)}`),
-
-  // 获取用户列表（用于私聊）
-  getUsers: (q: string = '') =>
-    request<{ users: User[] }>(`/rooms/users?q=${encodeURIComponent(q)}`),
-
-  // 创建或获取私聊
-  createDirectRoom: (user_id: number) =>
-    request<{ room: Room; is_new: boolean }>('/rooms/direct', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_id }),
-    }),
-
-  // 上传文件到房间
-  async uploadRoomFile(roomId: number, file: File): Promise<{ file_url: string; file_name: string; file_size: number }> {
-    const token = getToken()
-    const formData = new FormData()
-    formData.append('file', file)
-    const res = await fetch(`${API_BASE}/rooms/${roomId}/upload`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: formData,
-    })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Upload failed' }))
-      throw new Error(err.detail || 'Upload failed')
-    }
-    return res.json()
-  },
-
   getKnowledgeDocs: () =>
     request<{ documents: Document[] }>('/knowledge/documents'),
 
@@ -149,47 +116,4 @@ export const api = {
     }
     return res.body!.getReader()
   },
-
-  async uploadAvatar(file: File): Promise<{ avatar: string }> {
-    const token = getToken()
-    const formData = new FormData()
-    formData.append('avatar', file)
-    const res = await fetch(`${API_BASE}/auth/avatar`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: formData,
-    })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Upload failed' }))
-      throw new Error(err.detail || 'Upload failed')
-    }
-    return res.json()
-  },
-
-  updateProfile: (nickname: string) =>
-    request<{ user: User }>('/auth/profile', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nickname }),
-    }),
-
-  exportChatHistory: (roomId: number) =>
-    request<{ messages: Message[] }>(`/rooms/${roomId}/messages`),
-
-  // Admin APIs
-  getAdminUsers: () =>
-    request<{ users: any[] }>('/admin/users'),
-
-  updateUserRole: (userId: number, role: string) =>
-    request<{ user: User }>(`/admin/users/${userId}/role`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role }),
-    }),
-
-  deleteUser: (userId: number) =>
-    request<{ success: boolean }>(`/admin/users/${userId}`, { method: 'DELETE' }),
-
-  getAdminStats: () =>
-    request<{ stats: { users: number; rooms: number; messages: number; documents: number } }>('/admin/stats'),
 }

@@ -1,7 +1,6 @@
 import { WebSocketServer, WebSocket, type RawData } from 'ws'
 import jwt from 'jsonwebtoken'
 import { pool } from '../db/connection'
-import { isMessageDuplicate, markMessageProcessed, addUserToRoomCache, getUserRoomsFromCache } from '../db/redis'
 import type { WSMessageServer, WSMessageClient } from '../types'
 
 interface ClientConnection {
@@ -9,14 +8,12 @@ interface ClientConnection {
   userId: number
   username: string
   roomIds: number[]
-  typingRooms: Set<number>
 }
 
 export class ChatServer {
   private wss: WebSocketServer
   private clients: Map<string, ClientConnection> = new Map()
   private roomClients: Map<number, Set<string>> = new Map()
-  private typingTimers: Map<string, NodeJS.Timeout> = new Map()
 
   constructor(wss: WebSocketServer) {
     this.wss = wss
@@ -54,7 +51,6 @@ export class ChatServer {
         userId: user.id,
         username: user.username,
         roomIds: [],
-        typingRooms: new Set(),
       }
 
       this.clients.set(clientId, connection)
@@ -74,40 +70,12 @@ export class ChatServer {
   }
 
   private async joinUserToRooms(clientId: string, connection: ClientConnection) {
-    let roomIds: number[] = []
-    
-    try {
-      const cachedRoomIds = await getUserRoomsFromCache(connection.userId)
-      if (cachedRoomIds.length > 0) {
-        console.log(`Loading cached rooms for user ${connection.userId}: ${cachedRoomIds}`)
-        roomIds = cachedRoomIds
-        
-        for (const roomId of roomIds) {
-          try {
-            await pool.execute(
-              'INSERT IGNORE INTO room_users (room_id, user_id) VALUES (?, ?)',
-              [roomId, connection.userId]
-            )
-          } catch (e) {
-            console.error(`Failed to join room ${roomId}:`, e)
-          }
-        }
-      } else {
-        const [rows] = await pool.execute(
-          'SELECT room_id FROM room_users WHERE user_id = ?',
-          [connection.userId]
-        )
-        roomIds = (rows as { room_id: number }[]).map((r) => r.room_id)
-      }
-    } catch (e) {
-      console.error('Failed to load cached rooms:', e)
-      const [rows] = await pool.execute(
-        'SELECT room_id FROM room_users WHERE user_id = ?',
-        [connection.userId]
-      )
-      roomIds = (rows as { room_id: number }[]).map((r) => r.room_id)
-    }
-    
+    const [rows] = await pool.execute(
+      'SELECT room_id FROM room_users WHERE user_id = ?',
+      [connection.userId]
+    )
+
+    const roomIds = (rows as { room_id: number }[]).map((r) => r.room_id)
     connection.roomIds = roomIds
 
     roomIds.forEach((roomId) => {
@@ -134,194 +102,39 @@ export class ChatServer {
         case 'join_room':
           this.handleJoinRoom(clientId, message.room_id!)
           break
-        case 'typing':
-          this.handleTyping(clientId, message.room_id!, true)
-          break
-        case 'stop_typing':
-          this.handleTyping(clientId, message.room_id!, false)
-          break
-        case 'mark_read':
-          this.handleMarkRead(clientId, message.message_id!, message.room_id!)
-          break
       }
     } catch (error) {
       console.error('Message parse error:', error)
     }
   }
 
-  private async handleTyping(clientId: string, roomId: number, isTyping: boolean) {
-    const connection = this.clients.get(clientId)
-    if (!connection) return
-
-    if (!connection.roomIds.includes(roomId)) return
-
-    const timerKey = `${clientId}-${roomId}`
-    
-    // Clear existing timer if any
-    const existingTimer = this.typingTimers.get(timerKey)
-    if (existingTimer) {
-      clearTimeout(existingTimer)
-      this.typingTimers.delete(timerKey)
-    }
-
-    if (isTyping) {
-      connection.typingRooms.add(roomId)
-      
-      // Auto-stop typing after 3 seconds
-      const timer = setTimeout(() => {
-        this.handleTyping(clientId, roomId, false)
-      }, 3000)
-      this.typingTimers.set(timerKey, timer)
-    } else {
-      connection.typingRooms.delete(roomId)
-    }
-
-    const response: WSMessageServer = {
-      type: isTyping ? 'user_typing' : 'user_stop_typing',
-      user_id: connection.userId,
-      username: connection.username,
-      room_id: roomId,
-    }
-
-    this.broadcastToRoom(roomId, response, clientId)
-  }
-
-  private async handleMarkRead(clientId: string, messageId: string, roomId: number) {
-    const connection = this.clients.get(clientId)
-    if (!connection) return
-
-    try {
-      await pool.execute(
-        'INSERT IGNORE INTO message_reads (message_id, user_id) VALUES (?, ?)',
-        [messageId, connection.userId]
-      )
-
-      // Broadcast read status to room
-      const response: WSMessageServer = {
-        type: 'message_read',
-        message_id: messageId,
-        room_id: roomId,
-        user_id: connection.userId,
-        username: connection.username,
-        read_by: [{ 
-          user_id: connection.userId, 
-          username: connection.username, 
-          read_at: new Date().toISOString() 
-        }],
-      }
-
-      this.broadcastToRoom(roomId, response)
-    } catch (error) {
-      console.error('Mark read error:', error)
-    }
-  }
-
   private async handleChatMessage(clientId: string, message: WSMessageClient) {
     const connection = this.clients.get(clientId)
-    if (!connection || !message.room_id || (!message.content && !message.file_url)) return
+    if (!connection || !message.room_id || !message.content) return
 
     if (!connection.roomIds.includes(message.room_id)) {
       return
     }
 
-    // Stop typing indicator when message is sent
-    this.handleTyping(clientId, message.room_id, false)
+    const [result] = await pool.execute(
+      'INSERT INTO messages (room_id, user_id, content, message_type, emoji) VALUES (?, ?, ?, ?, ?)',
+      [message.room_id, connection.userId, message.content, message.emoji ? 'emoji' : 'text', message.emoji || null]
+    )
 
-    try {
-      const duplicate = await isMessageDuplicate(message.message_id)
-      
-      if (duplicate) {
-        const ackResponse: WSMessageServer = {
-          type: 'message_ack',
-          message_id: message.message_id,
-          success: true,
-          room_id: message.room_id,
-        }
-        connection.ws.send(JSON.stringify(ackResponse))
-        return
-      }
+    const messageId = (result as any).insertId
 
-      await markMessageProcessed(message.message_id)
-
-      const messageType = message.file_url ? 'file' : (message.emoji ? 'emoji' : 'text')
-
-      const [result] = await pool.execute(
-        'INSERT INTO messages (room_id, user_id, content, message_type, emoji, file_url, file_name, reply_to, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [
-          message.room_id,
-          connection.userId,
-          message.content || '',
-          messageType,
-          message.emoji || null,
-          message.file_url || null,
-          message.file_name || null,
-          message.reply_to || null,
-          message.message_id,
-        ]
-      )
-
-      const dbMessageId = (result as any).insertId
-
-      // Mark message as read by sender
-      await pool.execute(
-        'INSERT IGNORE INTO message_reads (message_id, user_id) VALUES (?, ?)',
-        [message.message_id, connection.userId]
-      )
-
-      // 构建回复引用信息
-      let replyMessage: any = null
-      if (message.reply_to) {
-        const [replyRows] = await pool.execute(`
-          SELECT m.content, m.user_id, u.username
-          FROM messages m JOIN users u ON m.user_id = u.id
-          WHERE m.message_id = ?
-        `, [message.reply_to])
-        if ((replyRows as any[]).length > 0) {
-          const r = (replyRows as any)[0]
-          replyMessage = { content: r.content, username: r.username, user_id: Number(r.user_id) }
-        }
-      }
-
-      const response: WSMessageServer = {
-        type: 'new_message',
-        id: dbMessageId,
-        message_id: message.message_id,
-        room_id: message.room_id,
-        user_id: connection.userId,
-        username: connection.username,
-        content: message.content,
-        emoji: message.emoji,
-        file_url: message.file_url,
-        file_name: message.file_name,
-        message_type: messageType,
-        reply_to: message.reply_to,
-        reply_message: replyMessage,
-        created_at: new Date().toISOString(),
-        read_by: [{ user_id: connection.userId, username: connection.username, read_at: new Date().toISOString() }],
-      }
-
-      this.broadcastToRoom(message.room_id, response)
-
-      const ackResponse: WSMessageServer = {
-        type: 'message_ack',
-        message_id: message.message_id,
-        success: true,
-        room_id: message.room_id,
-      }
-      connection.ws.send(JSON.stringify(ackResponse))
-      
-    } catch (error) {
-      console.error('Chat message error:', error)
-      try {
-        const ackResponse: WSMessageServer = {
-          type: 'message_ack',
-          message_id: message.message_id,
-          success: true,
-          room_id: message.room_id,
-        }
-        connection.ws.send(JSON.stringify(ackResponse))
-      } catch (e) {}
+    const response: WSMessageServer = {
+      type: 'new_message',
+      id: messageId,
+      room_id: message.room_id,
+      user_id: connection.userId,
+      username: connection.username,
+      content: message.content,
+      emoji: message.emoji,
+      created_at: new Date().toISOString(),
     }
+
+    this.broadcastToRoom(message.room_id, response)
   }
 
   private async handleJoinRoom(clientId: string, roomId: number) {
@@ -332,11 +145,9 @@ export class ChatServer {
 
     try {
       await pool.execute(
-        'INSERT IGNORE INTO room_users (room_id, user_id) VALUES (?, ?)',
+        'INSERT INTO room_users (room_id, user_id) VALUES (?, ?)',
         [roomId, connection.userId]
       )
-
-      await addUserToRoomCache(connection.userId, roomId)
 
       connection.roomIds.push(roomId)
 
@@ -355,24 +166,6 @@ export class ChatServer {
     const connection = this.clients.get(clientId)
 
     if (connection) {
-      // Clear all typing timers for this client
-      connection.typingRooms.forEach((roomId) => {
-        const timerKey = `${clientId}-${roomId}`
-        const timer = this.typingTimers.get(timerKey)
-        if (timer) {
-          clearTimeout(timer)
-          this.typingTimers.delete(timerKey)
-        }
-        // Broadcast stop typing
-        const response: WSMessageServer = {
-          type: 'user_stop_typing',
-          user_id: connection.userId,
-          username: connection.username,
-          room_id: roomId,
-        }
-        this.broadcastToRoom(roomId, response)
-      })
-
       connection.roomIds.forEach((roomId) => {
         this.roomClients.get(roomId)?.delete(clientId)
       })
@@ -381,12 +174,11 @@ export class ChatServer {
     }
   }
 
-  private broadcastToRoom(roomId: number, message: WSMessageServer, excludeClientId?: string) {
+  private broadcastToRoom(roomId: number, message: WSMessageServer) {
     const clients = this.roomClients.get(roomId)
     if (!clients) return
 
     clients.forEach((clientId) => {
-      if (excludeClientId && clientId === excludeClientId) return
       const connection = this.clients.get(clientId)
       if (connection && connection.ws.readyState === 1) {
         connection.ws.send(JSON.stringify(message))

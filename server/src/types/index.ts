@@ -18,7 +18,6 @@ export interface Room {
 
 export interface Message {
   id: number
-  message_id: string
   room_id: number
   user_id: number
   username: string
@@ -44,32 +43,18 @@ export interface AuthResponse {
 export interface WSMessageServer {
   type: string
   id?: number
-  message_id?: string
   room_id?: number
   user_id?: number
   username?: string
   content?: string
   emoji?: string
-  file_url?: string
-  file_name?: string
-  message_type?: string
-  reply_to?: string
-  reply_message?: { content: string; username: string; user_id: number } | null
   created_at?: string
   online_users?: string[]
-  success?: boolean
-  read_by?: { user_id: number; username: string; read_at: string }[]
-  is_typing?: boolean
 }
 
 export interface WSMessageClient {
   type: string
-  message_id: string
   room_id?: number
   content?: string
   emoji?: string
-  file_url?: string
-  file_name?: string
-  reply_to?: string
-  is_typing?: boolean
 }
