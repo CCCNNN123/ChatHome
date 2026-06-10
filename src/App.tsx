@@ -7,10 +7,19 @@ import Home from "@/pages/Home"
 import ChatRoom from "@/pages/ChatRoom"
 import AIAssistant from "@/pages/AIAssistant"
 import KnowledgeBase from "@/pages/KnowledgeBase"
+import Settings from "@/pages/Settings"
+import Admin from "@/pages/Admin"
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const user = useAuthStore((s) => s.user)
   if (!user) return <Navigate to="/login" replace />
+  return <>{children}</>
+}
+
+function AdminRoute({ children }: { children: React.ReactNode }) {
+  const user = useAuthStore((s) => s.user)
+  if (!user) return <Navigate to="/login" replace />
+  if (user.role !== 'admin') return <Navigate to="/settings" replace />
   return <>{children}</>
 }
 
@@ -69,6 +78,22 @@ export default function App() {
               <ProtectedRoute>
                 <KnowledgeBase />
               </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <ProtectedRoute>
+                <Settings />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin"
+            element={
+              <AdminRoute>
+                <Admin />
+              </AdminRoute>
             }
           />
           <Route path="*" element={<Navigate to="/" replace />} />
