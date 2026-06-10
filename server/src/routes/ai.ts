@@ -3,12 +3,59 @@ import { authenticateToken, AuthenticatedRequest } from '../middleware/auth'
 
 const router = express.Router()
 
+// Rate limiting map (in production, use Redis)
+const rateLimitMap = new Map<string, { count: number; resetTime: number }>()
+const RATE_LIMIT = 20 // requests per minute
+const RATE_WINDOW = 60000 // 1 minute in ms
+
+function checkRateLimit(userId: string): boolean {
+  const now = Date.now()
+  const userLimit = rateLimitMap.get(userId)
+  
+  if (!userLimit || now > userLimit.resetTime) {
+    rateLimitMap.set(userId, { count: 1, resetTime: now + RATE_WINDOW })
+    return true
+  }
+  
+  if (userLimit.count >= RATE_LIMIT) {
+    return false
+  }
+  
+  userLimit.count++
+  return true
+}
+
+// Sensitive words filter
+const sensitiveWords = ['spam', 'advertisement', 'xxx']
+
+function containsSensitiveWords(text: string): string | null {
+  const lower = text.toLowerCase()
+  for (const word of sensitiveWords) {
+    if (lower.includes(word)) {
+      return word
+    }
+  }
+  return null
+}
+
 router.post('/chat', authenticateToken, async (req: AuthenticatedRequest, res) => {
   try {
     const { message, knowledge_ids } = req.body
+    const userId = req.user?.id
 
     if (!message) {
       return res.status(400).json({ detail: 'Message is required' })
+    }
+
+    // Rate limiting check
+    if (!checkRateLimit(String(userId) || 'anonymous')) {
+      return res.status(429).json({ detail: 'Too many requests. Please try again later.' })
+    }
+
+    // Sensitive words filter
+    const matchedWord = containsSensitiveWords(message)
+    if (matchedWord) {
+      return res.status(400).json({ detail: `Message contains sensitive content: ${matchedWord}` })
     }
 
     res.writeHead(200, {
@@ -17,14 +64,14 @@ router.post('/chat', authenticateToken, async (req: AuthenticatedRequest, res) =
       'Connection': 'keep-alive',
     })
 
-    const zhipuResponse = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
+    const deepseekResponse = await fetch('https://api.deepseek.com/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${process.env.ZHIPU_API_KEY}`,
+        'Authorization': `Bearer ${process.env.DEEPSEEK_API_KEY}`,
       },
       body: JSON.stringify({
-        model: 'glm-4',
+        model: 'deepseek-chat',
         messages: [
           {
             role: 'user',
@@ -35,14 +82,14 @@ router.post('/chat', authenticateToken, async (req: AuthenticatedRequest, res) =
       }),
     })
 
-    if (!zhipuResponse.ok) {
-      const errorData = await zhipuResponse.json().catch(() => ({ error: 'AI API error' })) as { error?: string }
+    if (!deepseekResponse.ok) {
+      const errorData = await deepseekResponse.json().catch(() => ({ error: 'AI API error' })) as { error?: string }
       res.write(`data: ${JSON.stringify({ error: errorData.error || 'AI chat failed' })}\n\n`)
       res.end()
       return
     }
 
-    const reader = zhipuResponse.body?.getReader()
+    const reader = deepseekResponse.body?.getReader()
     if (!reader) {
       res.write(`data: ${JSON.stringify({ error: 'No response from AI' })}\n\n`)
       res.end()

@@ -6,6 +6,7 @@ export interface AuthenticatedRequest extends Request {
   user?: {
     id: number
     username: string
+    role?: string
   }
 }
 
@@ -20,8 +21,8 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET!) as { id: number }
     
-    const [rows] = await pool.execute('SELECT id, username FROM users WHERE id = ?', [decoded.id])
-    const user = (rows as { id: number; username: string }[])[0]
+    const [rows] = await pool.execute('SELECT id, username, role FROM users WHERE id = ?', [decoded.id])
+    const user = (rows as { id: number; username: string; role?: string }[])[0]
     
     if (!user) {
       return res.status(401).json({ detail: 'Unauthorized' })
@@ -32,4 +33,11 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
   } catch (error) {
     return res.status(403).json({ detail: 'Invalid token' })
   }
+}
+
+export function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ detail: 'Admin access required' })
+  }
+  next()
 }
