@@ -15,6 +15,7 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
   const token = authHeader && authHeader.split(' ')[1]
 
   if (!token) {
+    console.log('[Auth] No token provided for', req.method, req.path)
     return res.status(401).json({ detail: 'Unauthorized' })
   }
 
@@ -25,13 +26,20 @@ export async function authenticateToken(req: AuthenticatedRequest, res: Response
     const user = (rows as { id: number; username: string; role?: string }[])[0]
     
     if (!user) {
+      console.log('[Auth] Token valid but user not found:', decoded.id)
       return res.status(401).json({ detail: 'Unauthorized' })
     }
     
     req.user = user
     next()
-  } catch (error) {
-    return res.status(403).json({ detail: 'Invalid token' })
+  } catch (error: any) {
+    console.log('[Auth] Token validation failed for', req.method, req.path)
+    console.log('[Auth] Error:', error?.message || error)
+    // 区分 JWT 错误和 SQL 错误
+    if (error?.name === 'JsonWebTokenError' || error?.name === 'TokenExpiredError') {
+      return res.status(403).json({ detail: 'Invalid token' })
+    }
+    return res.status(500).json({ detail: 'Server error during authentication', error: error?.message })
   }
 }
 

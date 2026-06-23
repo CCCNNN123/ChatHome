@@ -1,10 +1,11 @@
 import { useEffect, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '@/services/api'
+import { chatWS } from '@/services/websocket'
 import { useRoomStore } from '@/store/roomStore'
 import { useAuthStore } from '@/store/authStore'
 import { Sidebar } from '@/components/Sidebar'
-import { Plus, Hash, Users, CheckCircle2, XCircle, Search, MessageSquare, Lock } from 'lucide-react'
+import { Plus, Hash, Users, CheckCircle2, XCircle, Search, MessageSquare, Lock, Settings } from 'lucide-react'
 import type { Room } from '@/types'
 
 export default function HomePage() {
@@ -42,6 +43,24 @@ export default function HomePage() {
   useEffect(() => {
     loadRooms()
   }, [])
+
+  // 监听新消息，为不在当前的房间增加未读计数
+  const currentRoomId = useRoomStore((s) => s.currentRoomId)
+  const incrementUnread = useRoomStore((s) => s.incrementUnread)
+
+  useEffect(() => {
+    const handleNewMessage = (msg: any) => {
+      if (!msg.room_id) return
+      // 只要收到消息且当前不在这个房间，增加未读计数
+      if (Number(msg.room_id) !== Number(currentRoomId)) {
+        incrementUnread(msg.room_id)
+      }
+    }
+    chatWS.on('new_message', handleNewMessage)
+    return () => {
+      chatWS.off('new_message', handleNewMessage)
+    }
+  }, [currentRoomId, incrementUnread])
 
   // 搜索房间
   useEffect(() => {
@@ -307,10 +326,9 @@ export default function HomePage() {
                   const lastMessage = (room as any).last_message
                   const unreadCount = getUnreadCount(room.id)
                   return (
-                    <button
+                    <div
                       key={room.id}
-                      onClick={() => enterRoom(room)}
-                      className="group relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-5 text-left transition-all duration-300 hover:border-gray-300 hover:shadow-medium hover:-translate-y-1"
+                      className="group relative overflow-hidden rounded-2xl border border-gray-200 bg-white p-5 transition-all duration-300 hover:border-gray-300 hover:shadow-medium hover:-translate-y-1"
                       style={{ animationDelay: `${index * 50}ms` }}
                     >
                       {/* 未读消息红点 */}
@@ -319,6 +337,21 @@ export default function HomePage() {
                           {unreadCount > 9 ? '9+' : unreadCount}
                         </div>
                       )}
+                      {/* 详情按钮（右上角） */}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          navigate(`/rooms/${room.id}`)
+                        }}
+                        className="absolute top-2 right-2 rounded-lg p-1.5 text-gray-400 opacity-0 transition-all hover:bg-gray-100 hover:text-gray-700 group-hover:opacity-100"
+                        title="房间详情"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                      </button>
+                      <div
+                        onClick={() => enterRoom(room)}
+                        className="cursor-pointer"
+                      >
                       <div className="flex items-start justify-between">
                         <div className="flex items-center gap-3">
                           <div
@@ -357,7 +390,8 @@ export default function HomePage() {
                           {lastMessage}
                         </div>
                       )}
-                    </button>
+                      </div>
+                    </div>
                   )
                 })}
               </div>

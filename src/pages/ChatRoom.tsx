@@ -217,6 +217,25 @@ export default function ChatRoomPage() {
     setReplyTo(msg)
   }, [])
 
+  // 撤回消息
+  const handleRecall = useCallback(async (msg: Message) => {
+    if (Number(msg.user_id) !== Number(user?.id)) return
+    if (!confirm('确定撤回这条消息吗？')) return
+    try {
+      await api.recallMessage(msg.message_id)
+      // 立即更新本地消息
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.message_id === msg.message_id
+            ? { ...m, content: '(此消息已撤回)', message_type: 'recalled' }
+            : m
+        )
+      )
+    } catch (e) {
+      console.error('Recall failed:', e)
+    }
+  }, [user])
+
   const getPendingMessagesForRoom = (): PendingMessage[] => {
     const result: PendingMessage[] = []
     pendingMessages.forEach((msg) => {
@@ -286,7 +305,13 @@ export default function ChatRoomPage() {
                   const pending = pendingMessages.get(msg.message_id)
                   const isOwnMessage = Number(msg.user_id) === Number(user?.id)
                   return (
-                    <ChatMessage key={msg.id} message={msg} isOwn={isOwnMessage} onReply={handleReply}>
+                    <ChatMessage
+                    key={msg.id}
+                    message={msg}
+                    isOwn={isOwnMessage}
+                    onReply={handleReply}
+                    onRecall={isOwnMessage ? () => handleRecall(msg) : undefined}
+                  >
                       {pending && isOwnMessage && <div className="ml-2">{renderMessageStatus(pending.status)}</div>}
                       {msg.read_by && msg.read_by.length > 1 && (
                         <span className="ml-2 text-xs text-gray-400">{msg.read_by.length} 人已读</span>

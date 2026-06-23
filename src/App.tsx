@@ -9,6 +9,12 @@ import AIAssistant from "@/pages/AIAssistant"
 import KnowledgeBase from "@/pages/KnowledgeBase"
 import Settings from "@/pages/Settings"
 import Admin from "@/pages/Admin"
+import UserProfile from "@/pages/UserProfile"
+import RoomDetail from "@/pages/RoomDetail"
+import TreeHole from "@/pages/TreeHole"
+import ProfilePage from "@/pages/ProfilePage"
+import GamesPage from "@/pages/Games"
+import FeedPage from "@/pages/Feed"
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const user = useAuthStore((s) => s.user)
@@ -61,6 +67,46 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <ChatRoom />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rooms/:roomId"
+            element={
+              <ProtectedRoute>
+                <RoomDetail />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/treehole"
+            element={
+              <ProtectedRoute>
+                <TreeHole />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/feed"
+            element={
+              <ProtectedRoute>
+                <FeedPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/games"
+            element={
+              <ProtectedRoute>
+                <GamesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/profile/:userId"
+            element={
+              <ProtectedRoute>
+                <ProfilePage />
               </ProtectedRoute>
             }
           />

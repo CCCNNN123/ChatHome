@@ -299,4 +299,353 @@ router.get('/:roomId/messages', authenticateToken, async (req: AuthenticatedRequ
   }
 })
 
+// 房间详情
+router.get('/:roomId', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = parseInt(req.params.roomId)
+    const userId = req.user!.id
+
+    // 检查是否是成员
+    const [memberRows] = await pool.execute(
+      'SELECT role FROM room_users WHERE room_id = ? AND user_id = ?',
+      [roomId, userId]
+    )
+    if ((memberRows as any[]).length === 0) {
+      return res.status(403).json({ detail: 'Not a member of this room' })
+    }
+
+    const [rows] = await pool.execute('SELECT * FROM rooms WHERE id = ?', [roomId])
+    const room = (rows as any)[0]
+    const memberRow = (memberRows as any)[0]
+
+    res.json({
+      room: {
+        ...room,
+        my_role: memberRow.role,
+        is_owner: memberRow.role === 'owner' || room.created_by === userId,
+      },
+    })
+  } catch (error) {
+    console.error('Get room error:', error)
+    res.status(500).json({ detail: 'Internal server error' })
+  }
+})
+
+// 更新房间信息（仅群主/管理员）
+router.put('/:roomId', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = parseInt(req.params.roomId)
+    const userId = req.user!.id
+    const { name, description } = req.body
+
+    // 检查是否有权限（群主或管理员）
+    const [memberRows] = await pool.execute(
+      'SELECT role FROM room_users WHERE room_id = ? AND user_id = ?',
+      [roomId, userId]
+    )
+    if ((memberRows as any[]).length === 0) {
+      return res.status(403).json({ detail: 'Not a member' })
+    }
+
+    const [roomRows] = await pool.execute('SELECT created_by FROM rooms WHERE id = ?', [roomId])
+    if ((roomRows as any[]).length === 0) {
+      return res.status(404).json({ detail: 'Room not found' })
+    }
+
+    const memberRow = (memberRows as any)[0]
+    const isOwner = (roomRows as any)[0].created_by === userId
+    if (!isOwner && memberRow.role !== 'admin') {
+      return res.status(403).json({ detail: 'Permission denied' })
+    }
+
+    let updates: string[] = []
+    let values: any[] = []
+    if (name !== undefined) {
+      updates.push('name = ?')
+      values.push(name)
+    }
+    if (description !== undefined) {
+      updates.push('description = ?')
+      values.push(description)
+    }
+
+    if (updates.length === 0) {
+      return res.status(400).json({ detail: 'No updates provided' })
+    }
+
+    values.push(roomId)
+    await pool.execute(`UPDATE rooms SET ${updates.join(', ')} WHERE id = ?`, values)
+
+    const [rows] = await pool.execute('SELECT * FROM rooms WHERE id = ?', [roomId])
+    res.json({ room: (rows as any)[0] })
+  } catch (error) {
+    console.error('Update room error:', error)
+    res.status(500).json({ detail: 'Internal server error' })
+  }
+})
+
+// 房间成员列表
+router.get('/:roomId/members', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = parseInt(req.params.roomId)
+
+    const [rows] = await pool.execute(`
+      SELECT u.id, u.username, u.nickname, u.avatar, u.online_status, ru.role, ru.joined_at
+      FROM room_users ru
+      JOIN users u ON ru.user_id = u.id
+      WHERE ru.room_id = ?
+      ORDER BY ru.role DESC, u.username ASC
+    `, [roomId])
+
+    res.json({ members: rows })
+  } catch (error) {
+    console.error('Get members error:', error)
+    res.status(500).json({ detail: 'Internal server error' })
+  }
+})
+
+// 踢出成员（仅群主/管理员）
+router.post('/:roomId/kick', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = parseInt(req.params.roomId)
+    const userId = req.user!.id
+    const { user_id: targetUserId } = req.body
+
+    if (!targetUserId) {
+      return res.status(400).json({ detail: 'User ID is required' })
+    }
+
+    // 检查权限
+    const [memberRows] = await pool.execute(
+      'SELECT role FROM room_users WHERE room_id = ? AND user_id = ?',
+      [roomId, userId]
+    )
+    if ((memberRows as any[]).length === 0) {
+      return res.status(403).json({ detail: 'Not a member' })
+    }
+
+    const [roomRows] = await pool.execute('SELECT created_by FROM rooms WHERE id = ?', [roomId])
+    if ((roomRows as any[]).length === 0) {
+      return res.status(404).json({ detail: 'Room not found' })
+    }
+
+    const memberRow = (memberRows as any)[0]
+    const isOwner = (roomRows as any)[0].created_by === userId
+    if (!isOwner && memberRow.role !== 'admin') {
+      return res.status(403).json({ detail: 'Permission denied' })
+    }
+
+    // 不能踢出群主
+    const [targetRows] = await pool.execute('SELECT role FROM room_users WHERE room_id = ? AND user_id = ?', [roomId, targetUserId])
+    if ((targetRows as any[]).length > 0 && (targetRows as any)[0].role === 'owner') {
+      return res.status(400).json({ detail: 'Cannot kick room owner' })
+    }
+
+    await pool.execute('DELETE FROM room_users WHERE room_id = ? AND user_id = ?', [roomId, targetUserId])
+    res.json({ success: true })
+  } catch (error) {
+    console.error('Kick member error:', error)
+    res.status(500).json({ detail: 'Internal server error' })
+  }
+})
+
+// 设置成员角色（仅群主）
+router.post('/:roomId/role', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = parseInt(req.params.roomId)
+    const userId = req.user!.id
+    const { user_id: targetUserId, role } = req.body
+
+    if (!targetUserId || !role) {
+      return res.status(400).json({ detail: 'User ID and role are required' })
+    }
+
+    // 检查是否是群主
+    const [roomRows] = await pool.execute('SELECT created_by FROM rooms WHERE id = ?', [roomId])
+    if ((roomRows as any[]).length === 0) {
+      return res.status(404).json({ detail: 'Room not found' })
+    }
+
+    if ((roomRows as any)[0].created_by !== userId) {
+      return res.status(403).json({ detail: 'Permission denied' })
+    }
+
+    await pool.execute('UPDATE room_users SET role = ? WHERE room_id = ? AND user_id = ?', [role, roomId, targetUserId])
+    res.json({ success: true })
+  } catch (error) {
+    console.error('Set role error:', error)
+    res.status(500).json({ detail: 'Internal server error' })
+  }
+})
+
+// 退出房间
+router.post('/:roomId/leave', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = parseInt(req.params.roomId)
+    const userId = req.user!.id
+
+    // 不能退出私聊房间（私聊禁止退出）
+    const [roomRows] = await pool.execute('SELECT is_private FROM rooms WHERE id = ?', [roomId])
+    if ((roomRows as any[]).length > 0 && (roomRows as any)[0].is_private === 1) {
+      return res.status(400).json({ detail: 'Cannot leave private chat' })
+    }
+
+    await pool.execute('DELETE FROM room_users WHERE room_id = ? AND user_id = ?', [roomId, userId])
+    res.json({ success: true })
+  } catch (error) {
+    console.error('Leave room error:', error)
+    res.status(500).json({ detail: 'Internal server error' })
+  }
+})
+
+// 撤回消息（仅消息发送者2分钟内，或群主）
+router.delete('/messages/:messageId', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const messageId = req.params.messageId
+    const userId = req.user!.id
+
+    const [msgRows] = await pool.execute(
+      'SELECT m.*, r.created_by as room_owner FROM messages m JOIN rooms r ON m.room_id = r.id WHERE m.message_id = ?',
+      [messageId]
+    )
+    if ((msgRows as any[]).length === 0) {
+      return res.status(404).json({ detail: 'Message not found' })
+    }
+
+    const msg = (msgRows as any)[0]
+    const isSender = msg.user_id === userId
+    const isOwner = msg.room_owner === userId
+
+    // 检查是否在2分钟内（或群主可以随时撤回）
+    if (!isOwner && !isSender) {
+      return res.status(403).json({ detail: 'Permission denied' })
+    }
+
+    // 如果是发送者，限制2分钟内
+    if (isSender && !isOwner) {
+      const msgTime = new Date(msg.created_at).getTime()
+      const now = Date.now()
+      if (now - msgTime > 2 * 60 * 1000) {
+        return res.status(400).json({ detail: 'Message too old to recall' })
+      }
+    }
+
+    // 标记为撤回（不是真正删除）
+    await pool.execute(
+      'UPDATE messages SET is_recalled = 1, content = ? WHERE message_id = ?',
+      ['此消息已撤回', messageId]
+    )
+
+    // 广播撤回消息给房间用户
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(globalThis as any).__chatServer?.broadcastToRoom?.(msg.room_id, {
+      type: 'message_recalled',
+      message_id: messageId,
+      room_id: msg.room_id,
+    })
+
+    res.json({ success: true })
+  } catch (error) {
+    console.error('Recall message error:', error)
+    res.status(500).json({ detail: 'Internal server error' })
+  }
+})
+
+// 搜索房间内消息
+router.get('/:roomId/search', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = parseInt(req.params.roomId)
+    const keyword = (req.query.q as string) || ''
+    const limit = parseInt((req.query.limit as string) || '50')
+    const offset = parseInt((req.query.offset as string) || '0')
+
+    if (!keyword.trim()) {
+      return res.json({ messages: [] })
+    }
+
+    const [rows] = await pool.execute(`
+      SELECT m.id, m.message_id, m.room_id, m.user_id, m.content, m.message_type, m.created_at, u.username, u.nickname
+      FROM messages m
+      JOIN users u ON m.user_id = u.id
+      WHERE m.room_id = ? AND m.content LIKE ?
+      ORDER BY m.created_at DESC
+      LIMIT ? OFFSET ?
+    `, [roomId, `%${keyword}%`, limit, offset])
+
+    res.json({ messages: rows })
+  } catch (error) {
+    console.error('Search messages error:', error)
+    res.status(500).json({ detail: 'Internal server error' })
+  }
+})
+
+// 历史消息分页（从某条消息开始向前翻页）
+router.get('/:roomId/history', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  try {
+    const roomId = parseInt(req.params.roomId)
+    const limit = parseInt((req.query.limit as string) || '50')
+    const beforeId = req.query.before_id as string
+
+    let sql = `
+      SELECT m.id, m.message_id, m.room_id, m.user_id, m.content, m.message_type, m.emoji, m.file_url, m.file_name, m.reply_to, m.is_recalled, m.created_at, u.username, u.nickname
+      FROM messages m
+      JOIN users u ON m.user_id = u.id
+      WHERE m.room_id = ?
+    `
+    const values: any[] = [roomId]
+
+    if (beforeId) {
+      sql += ' AND m.id < (SELECT id FROM messages WHERE message_id = ?)'
+      values.push(beforeId)
+    }
+
+    sql += ' ORDER BY m.created_at DESC, m.id DESC LIMIT ?'
+    values.push(limit)
+
+    const [rows] = await pool.execute(sql, values)
+
+    // 反转顺序（从旧到新）
+    const reversedRows = (rows as any[]).slice().reverse()
+
+    // 构建引用消息映射
+    const replyIds = reversedRows.map((r) => r.reply_to).filter(Boolean)
+    let replyMap: Record<string, any> = {}
+    if (replyIds.length > 0) {
+      const placeholders = replyIds.map(() => '?').join(',')
+      const [replyRows] = await pool.execute(`
+        SELECT m.message_id, m.content, m.user_id, u.username
+        FROM messages m JOIN users u ON m.user_id = u.id
+        WHERE m.message_id IN (${placeholders})
+      `, replyIds)
+      ;(replyRows as any[]).forEach((r) => {
+        replyMap[r.message_id] = { content: r.content, username: r.username, user_id: r.user_id }
+      })
+    }
+
+    const messages = reversedRows.map((row) => ({
+      id: row.id,
+      message_id: row.message_id,
+      room_id: row.room_id,
+      user_id: Number(row.user_id),
+      username: row.username,
+      nickname: row.nickname,
+      content: row.content,
+      message_type: row.message_type,
+      emoji: row.emoji,
+      file_url: row.file_url,
+      file_name: row.file_name,
+      reply_to: row.reply_to,
+      reply_message: row.reply_to ? replyMap[row.reply_to] : null,
+      is_recalled: row.is_recalled === 1,
+      created_at: row.created_at,
+      read_by: [],
+    }))
+
+    res.json({ messages, has_more: (rows as any[]).length === limit })
+  } catch (error) {
+    console.error('Get history error:', error)
+    res.status(500).json({ detail: 'Internal server error' })
+  }
+})
+
 export default router

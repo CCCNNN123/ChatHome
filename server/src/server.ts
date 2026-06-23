@@ -12,6 +12,10 @@ import roomRoutes from './routes/rooms'
 import aiRoutes from './routes/ai'
 import knowledgeRoutes from './routes/knowledge'
 import adminRoutes from './routes/admin'
+import treeholeRoutes from './routes/treehole'
+import profileRoutes from './routes/profile'
+import gameRoutes from './routes/games'
+import feedRoutes from './routes/feeds'
 
 dotenv.config()
 
@@ -29,6 +33,10 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads')))
 
 app.use('/api/auth', authRoutes)
 app.use('/api/rooms', roomRoutes)
+app.use('/api/treehole', treeholeRoutes)
+app.use('/api/profile', profileRoutes)
+app.use('/api/games', gameRoutes)
+app.use('/api/feeds', feedRoutes)
 app.use('/api/ai', aiRoutes)
 app.use('/api/knowledge', knowledgeRoutes)
 app.use('/api/admin', adminRoutes)

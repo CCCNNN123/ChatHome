@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils'
 import type { LucideIcon } from 'lucide-react'
-import { MessageSquare, Bot, Database, LogOut, Settings } from 'lucide-react'
+import { MessageSquare, Bot, Database, LogOut, Settings, Sparkles, User, Camera, Gamepad2 } from 'lucide-react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 import { useState, useRef } from 'react'
@@ -14,6 +14,9 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { to: '/', icon: MessageSquare, label: '聊天室' },
+  { to: '/feed', icon: Camera, label: '朋友圈' },
+  { to: '/games', icon: Gamepad2, label: '游戏' },
+  { to: '/treehole', icon: Sparkles, label: '树洞' },
   { to: '/ai', icon: Bot, label: 'AI 助手' },
   { to: '/knowledge', icon: Database, label: '知识库' },
 ]
@@ -70,10 +73,19 @@ export function Sidebar() {
         className="hidden"
       />
       
+      {/* 头像按钮：点击进入个人主页，右键/双击上传头像 */}
       <button
-        onClick={handleAvatarClick}
-        className="mb-8 mt-2 relative flex h-10 w-10 items-center justify-center rounded-xl overflow-hidden bg-gradient-to-br from-gray-700 to-gray-800 shadow-[0_4px_14px_rgba(0,0,0,0.3)] hover:shadow-[0_4px_20px_rgba(0,0,0,0.4)] transition-shadow"
-        title="点击更换头像"
+        onClick={() => navigate(`/profile/${user?.id}`)}
+        onDoubleClick={(e) => {
+          e.stopPropagation()
+          handleAvatarClick()
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          handleAvatarClick()
+        }}
+        className="mb-8 mt-2 relative flex h-10 w-10 items-center justify-center rounded-xl overflow-hidden bg-gradient-to-br from-gray-700 to-gray-800 shadow-[0_4px_14px_rgba(0,0,0,0.3)] hover:shadow-[0_4px_20px_rgba(0,0,0,0.4)] hover:-translate-y-0.5 transition-all group"
+        title={`${user?.nickname || user?.username || '用户'} - 点击进入主页 (双击/右键更换头像)`}
       >
         {user?.avatar ? (
           <img
@@ -91,6 +103,10 @@ export function Sidebar() {
             <div className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
           </div>
         )}
+        {/* 悬浮提示图标 */}
+        <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity">
+          <User className="h-4 w-4 text-white" />
+        </div>
       </button>
 
       <nav className="flex flex-1 flex-col items-center gap-2">
